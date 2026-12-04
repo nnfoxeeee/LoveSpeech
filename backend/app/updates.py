@@ -159,6 +159,8 @@ def router(runtime: Runtime) -> APIRouter:
 
     @api.post("/apply")
     async def apply_update():
+        if runtime.maintenance or runtime.stopping:
+            raise HTTPException(409, "Дождитесь завершения активной операции")
         if not prepared or progress["state"] != "ready":
             raise HTTPException(409, "Сначала скачайте и проверьте обновление")
         if not getattr(sys, "frozen", False):

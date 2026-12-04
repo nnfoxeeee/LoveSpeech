@@ -3,20 +3,26 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import secrets
+import subprocess
+import sys
 import time
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
+import psutil
 import soundfile as sf
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import Field
 
 from .chats import chat_dir
-from .config import data_dir
+from .config import ROOT, data_dir, home
 from .lifecycle import Runtime
+from .location import choose_directory, config_path, configuration, stage_move, write_configuration
 from .schemas import Strict, Synthesis
 
 
@@ -40,6 +46,10 @@ class ChatPatch(Strict):
 
 class GenerationOptions(Strict):
     voice: str | None = Field(default=None, max_length=100)
+
+
+class DataLocation(Strict):
+    path: str = Field(min_length=1, max_length=32760)
 
 
 class Transfer(Strict):
@@ -258,12 +268,71 @@ def router(runtime: Runtime) -> APIRouter:
     async def storage_status():
         root = data_dir("data") / "chats"
         return {
-            "chats": len(chats.list(limit=1000000)),
+            "chats": runtime.storage.db.execute("SELECT count(*) FROM chats WHERE deleting=0").fetchone()[0],
+            "data_path": str(home()),
+            "source_override": bool(os.environ.get("LOCALVOICE_HOME")),
             "bytes": sum(p.stat().st_size for p in root.rglob("*") if p.is_file()) if root.exists() else 0,
             "pending_deletions": runtime.storage.db.execute(
                 "SELECT count(*) FROM deletion_journal"
             ).fetchone()[0],
         }
+
+    @api.post("/storage/choose-directory")
+    async def choose_data_directory():
+        if runtime.maintenance:
+            raise HTTPException(409, "Дождитесь завершения активной операции")
+        runtime.maintenance = True
+        try:
+            return {"path": await asyncio.to_thread(choose_directory)}
+        finally:
+            runtime.maintenance = False
+
+    @api.post("/storage/move")
+    async def move_data(value: DataLocation):
+        if runtime.maintenance or runtime.stopping:
+            raise HTTPException(409, "Дождитесь завершения экспорта или обслуживания")
+        runtime.maintenance = True
+        staged = False
+        try:
+            program = ROOT.parent if getattr(sys, "frozen", False) else ROOT
+            await asyncio.to_thread(stage_move, home(), Path(value.path), program)
+            staged = True
+            for job in list(runtime.jobs.values()):
+                if job["state"] in {"waiting", "loading", "generating"}:
+                    runtime.cancel(job["id"])
+            command = (
+                [str(ROOT / "Lovox.exe")]
+                if getattr(sys, "frozen", False)
+                else [sys.executable, "-m", "backend.app.launcher"]
+            )
+            command += [
+                "--move-data",
+                value.path,
+                "--wait-pid",
+                str(os.getpid()),
+                "--wait-created",
+                str(psutil.Process().create_time()),
+            ]
+            log_path = config_path().with_name("migration.log")
+            with log_path.open("ab") as log:
+                subprocess.Popen(
+                    command,
+                    cwd=ROOT,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=log,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            runtime.stopping = True
+            return {"restart": True}
+        except Exception:
+            if staged:
+                config = configuration()
+                config.pop("migration", None)
+                write_configuration(config)
+            raise
+        finally:
+            runtime.maintenance = False
 
     @api.post("/storage/clear-cache")
     async def clear_cache():

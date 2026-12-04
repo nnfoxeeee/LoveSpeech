@@ -489,8 +489,11 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
 
 
 def serve() -> None:
+    from .location import pending_move
     from .processes import file_lock
 
+    if pending_move():
+        raise ValueError("Подготовлен перенос данных. Запустите Lovox через ярлык для его завершения.")
     with file_lock(home() / "server.lock", blocking=False):
         token = secrets.token_urlsafe(32)
         app = create_app(token)
@@ -510,7 +513,9 @@ def serve() -> None:
             "version": VERSION,
         }
         atomic_json(home() / "connection.json", info)
-        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
+        server = uvicorn.Server(
+            uvicorn.Config(app, log_level="warning", access_log=False, timeout_graceful_shutdown=5)
+        )
         app.state.server = server
         try:
             server.run(sockets=[listener])

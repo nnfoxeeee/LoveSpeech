@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+from .location import selected_home
+
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 RESOURCE = Path(getattr(sys, "_MEIPASS", ROOT))
 BRAND = json.loads((RESOURCE / "brand.json").read_text(encoding="utf-8-sig"))
@@ -12,11 +14,7 @@ VERSION = (RESOURCE / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def home() -> Path:
-    root = Path(
-        os.environ.get(
-            "LOCALVOICE_HOME", str(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LocalVoice")
-        )
-    )
+    root = selected_home()
     root.mkdir(parents=True, exist_ok=True)
     return root
 

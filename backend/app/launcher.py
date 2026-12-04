@@ -6,11 +6,13 @@ import subprocess
 import sys
 import time
 import webbrowser
+from pathlib import Path
 
 import httpx
 import psutil
 
 from .config import ROOT, VERSION, data_dir, home
+from .location import complete_move, configuration, pending_move
 from .processes import file_lock
 
 
@@ -34,6 +36,8 @@ def connection() -> dict | None:
 
 
 def ensure_backend() -> dict:
+    if pending_move():
+        raise ValueError("Подготовлен перенос данных. Запустите Lovox через ярлык для его завершения.")
     with file_lock(home() / "bootstrap.lock"):
         info = connection()
         if info:
@@ -145,8 +149,24 @@ def main():
     parser.add_argument(
         "--no-browser", action="store_true", help="Запуск без открытия браузера для диагностики"
     )
+    parser.add_argument("--move-data", help=argparse.SUPPRESS)
+    parser.add_argument("--wait-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--wait-created", type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
+        if args.wait_pid:
+            try:
+                process = psutil.Process(args.wait_pid)
+                if args.wait_created is None or abs(process.create_time() - args.wait_created) < 0.01:
+                    process.wait(timeout=30)
+            except psutil.NoSuchProcess:
+                pass
+        if args.move_data:
+            plan = configuration().get("migration")
+            if not plan or Path(plan["destination"]).resolve() != Path(args.move_data).resolve():
+                raise ValueError("Перенос в эту папку не подготовлен")
+        if pending_move():
+            complete_move()
         if recover_before_launch():
             return
         launch(open_browser=not args.no_browser)
