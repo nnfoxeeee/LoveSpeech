@@ -22,6 +22,7 @@ foreach ($TaskName in @('Backend','Register')) { Copy-Item -LiteralPath (Join-Pa
 Invoke-Checked { & $TaskPython -m PyInstaller --noconfirm --onedir --name LocalVoice.Updater --paths . --add-data 'brand.json;.' --add-data 'VERSION;.' updater/main.py }
 New-Item -ItemType Directory -Force dist/portable/app,dist/portable/extension | Out-Null
 Copy-Item "$TaskDist/*" dist/portable/app -Recurse -Force
+if (Test-Path -LiteralPath 'dist/portable/app/native-host.json') { Remove-Item -LiteralPath 'dist/portable/app/native-host.json' }
 # Public artifacts fetch this optional third-party executable directly from its distributor.
 $TaskAudioBinaries = Join-Path (Get-Location) 'dist/portable/app/_internal/imageio_ffmpeg/binaries'
 if (Test-Path -LiteralPath $TaskAudioBinaries) {

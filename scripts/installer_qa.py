@@ -110,6 +110,9 @@ try:
         checks += ", native-host registration"
     print("Installer checks passed: " + checks)
 finally:
+    uninstaller = destination / "unins000.exe"
+    if uninstaller.is_file():
+        subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=120)
     for path, value in previous.items():
         if value is None:
             try:

@@ -31,7 +31,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Messages]
 FinishedLabel=LocalVoice и файлы расширения установлены. После завершения откроется инструкция подключения расширения в браузере.
 [Files]
-Source: "..\dist\portable\app\*"; DestDir: "{app}\app"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\dist\portable\app\*"; DestDir: "{app}\app"; Excludes: "native-host.json"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\dist\portable\updater\*"; DestDir: "{app}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\dist\portable\licenses\*"; DestDir: "{app}\licenses"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\extension\dist\*"; DestDir: "{app}\extension"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -54,3 +54,5 @@ Filename: "{app}\install-extension.html"; Flags: shellexec nowait skipifsilent
 [UninstallRun]
 Filename: "{app}\app\LocalVoice.Register.exe"; Parameters: "--remove --root ""{app}\app"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveLocalVoiceHost"
 #endif
+[UninstallDelete]
+Type: files; Name: "{app}\app\native-host.json"
