@@ -57,15 +57,15 @@ def worker_main(inbox, outbox, threads: int) -> None:
                 key = digest(Path(reference)) + "-" + digest(runtime.codec_meta_path)
                 cache = data_dir("cache") / (key + ".json")
                 if cache.exists():
-                    codes = json.loads(cache.read_text())
+                    codes = json.loads(cache.read_text(encoding="utf-8"))
                 else:
                     codes = runtime.encode_reference_audio(reference)
-                    cache.write_text(json.dumps(codes))
+                    cache.write_text(json.dumps(codes), encoding="utf-8")
             else:
                 codes = runtime.resolve_prompt_audio_codes(voice=voice, prompt_audio_path=None)
             texts = runtime.split_voice_clone_text(request["text"], max_tokens=75)
-            folder = data_dir("audio") / job_id
-            folder.mkdir(exist_ok=True)
+            folder = Path(request.get("output_dir") or data_dir("audio") / job_id)
+            folder.mkdir(parents=True, exist_ok=True)
             rate = int(runtime.codec_meta["codec_config"]["sample_rate"])
             full = sf.SoundFile(
                 folder / "full.wav",

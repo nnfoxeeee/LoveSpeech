@@ -64,6 +64,8 @@ def test_real_signed_two_version_update_and_data_preservation(tmp_path):
     root = tmp_path / "installed"
     (root / "app").mkdir(parents=True)
     (root / "app/VERSION").write_text("0.1.0")
+    registration = b'{"path":"machine-specific-host-path"}'
+    (root / "app/native-host.json").write_bytes(registration)
     (root / "data/voices").mkdir(parents=True)
     (root / "data/voices/keep.wav").write_bytes(b"user-owned-voice")
     stage = tmp_path / "stage"
@@ -77,6 +79,7 @@ def test_real_signed_two_version_update_and_data_preservation(tmp_path):
     assert (root / "app/VERSION").read_text() == "0.2.0"
     assert (root / "backups/previous/app/VERSION").read_text() == "0.1.0"
     assert (root / "data/voices/keep.wav").read_bytes() == b"user-owned-voice"
+    assert (root / "app/native-host.json").read_bytes() == registration
 
 
 def test_failed_health_check_rolls_back(tmp_path):

@@ -1,21 +1,17 @@
-# LocalVoice
+# Lovox
 
-A local CPU speech studio built around the official MOSS-TTS-Nano ONNX runtime, FastAPI, Vue 3 and a Chromium Manifest V3 extension.
+Local CPU neural speech synthesis with a persistent chat interface. Run `app/Lovox.exe` or the Windows shortcut; the launcher opens the local web application. The browser extension is optional. No Electron, cloud speech API, telemetry, Windows services or autorun entries.
 
-Version 0.1.1 is under development. See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for verified functionality and remaining release blockers. No cloud speech API, accounts, telemetry, Windows services or autorun entries are used.
+**0.2.0 is a prerelease.** See [Russian documentation](README.md) and [verified status and limitations](DEVELOPMENT_STATUS.md).
 
-The native host starts the backend only on explicit user action. Models load lazily in an isolated inference process. Leased sessions expire after 30 seconds without heartbeats; the backend exits 3 seconds after the final session ends. Cancelling inference terminates its process.
+The installer retains its compatible `LocalVoice-Setup-x64.exe` filename, application ID and `%LOCALAPPDATA%/LocalVoice` data location. It includes the unpacked extension, ZIP archive and local Developer Mode instructions. Basic WAV synthesis requires the pinned MOSS models; voice preparation and MP3/FLAC/OGG export require the separately installed optional FFmpeg component.
 
-For source development use Python 3.12 x64 and Node.js 22.16 or later. Install `requirements.lock`, run `npm ci && npm run build` in `frontend` and `extension`, download pinned weights with `scripts/models.py download`, then run `scripts/open_studio.py`.
+SQLite stores chats, messages and generation snapshots. Audio is stored under `data/chats/<UUID>/audio/<generation UUID>`. Legacy history migrates into a dedicated chat. Deletion removes owned media with a durable retry journal for locked Windows files, preserving shared voices and models. Stored audio replays without loading the model.
 
-The EXE installer includes the ready-to-load extension folder and its ZIP archive, registers the native host and automatically opens a local setup guide after a normal installation. The guide displays the actual installed folder path and copy buttons. Enable Developer Mode in the browser and load that folder; no separate extension download or ZIP extraction is needed. A Start Menu shortcut reopens the guide. Silent installations do not launch the browser.
+The MV3 extension offers temporary site playback, article reading and one-time transfers to new/existing chats. Its movable player can save the same generation into a chat without synthesis. Closing stops playback; collapsing keeps it running.
 
-`scripts/build.ps1` produces the Windows portable package. Inno Setup sources are under `installer`. For portable use `LocalVoice.Register.exe` to register the native host, then open the included `install-extension.html` guide.
+Leased HTTP/WebSocket sessions govern the backend lifecycle. Inference uses a separate CPU process. The backend exits three seconds after the final session ends; vanished clients expire after 30 seconds.
 
-Studio features include text synthesis, voice sample recording/import, trimming and optional audio processing, voice profiles, queue/history, authenticated audio downloads, settings and diagnostics. Basic WAV synthesis works immediately after installing the models. Voice sample processing and MP3/FLAC/OGG export require the optional FFmpeg audio component: install it from the Models view, directly from the upstream distributor, with pinned SHA-256 verification. The FFmpeg executable is excluded from public LocalVoice installers and portable archives.
+GitHub update downloads require an embedded Ed25519 trust root and signed manifest, verify SHA-256 and use a separate transactional updater. First upgrades from 0.1.x require the installer. Unpacked extensions currently require a normal browser reload after files change; complete public two-version update acceptance remains outstanding.
 
-The standalone local-package updater verifies Ed25519 signatures and SHA-256, restricts extraction paths and transactionally replaces software components with rollback. One-click online installation and unpacked-extension reload are not yet accepted end to end.
-
-Run `python -m pytest -q` for unit/integration/process tests and `scripts/smoke_model.py` for actual CPU synthesis. To test cloning, supply `--reference` with an authorized voice sample. Hardware recommendations are targets, not verified minimum requirements.
-
-Application sources and MOSS components are Apache-2.0. Dependencies retain their own licenses. FFmpeg is a separate GPL-3.0-or-later executable; its distribution requires license/source compliance. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Development requires Python 3.12 x64 and Node.js 22.16+. Install `requirements.lock`, build `frontend` and `extension`, then run `python -m backend.app.launcher`. Tests include pytest, Ruff, mypy, TypeScript builds, real model smoke tests and frozen EXE/browser checks. User data, models and signing keys are excluded from source control.

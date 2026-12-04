@@ -12,6 +12,8 @@ class Storage:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path or data_dir("data") / "localvoice.sqlite", check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS records(kind TEXT, id TEXT, body TEXT, PRIMARY KEY(kind,id))"
         )

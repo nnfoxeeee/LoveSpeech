@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
 RESOURCE = Path(getattr(sys, "_MEIPASS", ROOT))
 BRAND = json.loads((RESOURCE / "brand.json").read_text(encoding="utf-8-sig"))
-VERSION = (RESOURCE / "VERSION").read_text().strip()
+VERSION = (RESOURCE / "VERSION").read_text(encoding="utf-8").strip()
 
 
 def home() -> Path:

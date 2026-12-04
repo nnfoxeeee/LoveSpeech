@@ -24,6 +24,12 @@ class Strict(BaseModel):
 
 
 class Settings(Strict):
+    autoplay: bool = True
+    enter_sends: bool = True
+    playback_rate: float = Field(default=1, ge=0.5, le=2)
+    volume: float = Field(default=1, ge=0, le=1)
+    transfer_autosend: bool = False
+    save_site_readings: bool = False
     threads: int = Field(default=2, ge=1, le=64)
     mode: Literal["economy", "balanced", "performance"] = "balanced"
     history: bool = True
@@ -41,6 +47,9 @@ class Synthesis(Strict):
     text: str = Field(min_length=1, max_length=100000)
     voice: str = Field(default="Ava", min_length=1, max_length=100)
     start: bool = True
+    chat_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    message_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    temporary: bool = False
 
 
 class NativeRequest(Strict):

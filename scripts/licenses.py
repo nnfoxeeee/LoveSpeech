@@ -10,6 +10,7 @@ from packaging.requirements import Requirement
 DIRECT = [
     "fastapi",
     "uvicorn",
+    "wsproto",
     "numpy",
     "onnxruntime",
     "sentencepiece",

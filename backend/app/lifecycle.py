@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
+import os
 import queue
 import secrets
 import shutil
@@ -9,7 +11,8 @@ import uuid
 from multiprocessing.process import BaseProcess
 from multiprocessing.queues import Queue
 
-from .config import data_dir
+from .chats import Chats, generation_dir, identifier
+from .config import RESOURCE, data_dir
 from .engines.moss import worker_main
 from .schemas import Settings, State, Synthesis
 from .storage import Storage
@@ -19,12 +22,27 @@ from .text import normalize
 class Runtime:
     def __init__(self, storage: Storage):
         self.storage = storage
+        self.chats = Chats(storage)
+        protected = {
+            row[0]
+            for row in storage.db.execute(
+                "SELECT id FROM generations WHERE json_extract(body, '$.source_temporary')=1"
+            )
+        }
+        temporary_root = data_dir("cache") / "jobs"
+        if temporary_root.is_dir():
+            for folder in temporary_root.iterdir():
+                if folder.name not in protected and folder.is_dir() and not folder.is_symlink():
+                    if len(folder.name) == 32 and all(c in "0123456789abcdef" for c in folder.name):
+                        shutil.rmtree(folder, ignore_errors=True)
         self.sessions: dict[str, float] = {}
         self.jobs: dict[str, dict] = {j["id"]: j for j in storage.list("queue")}
         self.order = list(reversed(self.jobs))
         for job in self.jobs.values():
+            job["run"] = False
             if job["state"] not in {"completed", "error", "cancelled", "waiting"}:
                 job["state"] = "cancelled"
+                self.save(job)
         self.state = State.READY
         self.process: BaseProcess | None = None
         self.inbox: Queue | None = None
@@ -38,6 +56,9 @@ class Runtime:
         self.audio_progress: dict = {}
         self.handoffs: dict[str, dict] = {}
         self.created = time.monotonic()
+        self.tickets: dict[str, dict] = {}
+        self.last_cleanup = time.monotonic()
+        self.worker_settings: tuple[int, str] | None = None
 
     def session(self) -> str:
         key = secrets.token_urlsafe(24)
@@ -73,9 +94,23 @@ class Runtime:
             "created": time.time(),
             "playback": "pending",
             "run": request.start,
-            "history": settings.history,
+            "history": bool(request.chat_id) or (settings.history and not request.temporary),
             "error": None,
+            "chat_id": request.chat_id,
+            "message_id": request.message_id,
+            "parameters": settings.model_dump(),
+            "voice_name": (self.storage.get("voices", request.voice) or {}).get("name", request.voice),
+            "model_revisions": {
+                name: value["revision"]
+                for name, value in json.loads(
+                    (RESOURCE / "models.lock.json").read_text(encoding="utf-8")
+                ).items()
+            },
         }
+        if request.chat_id:
+            message = self.chats.message(request.message_id or "")
+            if message["chat_id"] != request.chat_id:
+                raise ValueError("Сообщение принадлежит другому чату")
         self.jobs[job["id"]] = job
         self.order.append(job["id"])
         self.save(job)
@@ -83,8 +118,45 @@ class Runtime:
         return job
 
     def save(self, job: dict) -> None:
+        if job.get("chat_id"):
+            self.chats.sync_job(job)
+            if job["state"] in {"waiting", "loading", "generating"}:
+                self.storage.put("queue", job["id"], job)
+            else:
+                self.storage.delete("queue", job["id"])
+            return
         if job["history"]:
             self.storage.put("queue", job["id"], job)
+
+    def folder(self, job: dict):
+        if job.get("source_temporary"):
+            return (
+                data_dir("audio") if job.get("source_legacy") else data_dir("cache") / "jobs"
+            ) / identifier(job["id"])
+        if job.get("chat_id"):
+            return generation_dir(job["chat_id"], job["id"])
+        if not job["history"]:
+            return data_dir("cache") / "jobs" / identifier(job["id"])
+        return data_dir("audio") / identifier(job["id"])
+
+    def job(self, key: str) -> dict:
+        if key in self.jobs:
+            return self.jobs[key]
+        return self.chats.generation(key)
+
+    def finalize_move(self, job: dict) -> None:
+        if not job.get("source_temporary"):
+            return
+        source = self.folder(job)
+        target = generation_dir(job["chat_id"], job["id"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if source.exists() and not target.exists():
+                os.replace(source, target)
+            job["source_temporary"] = False
+            self.save(job)
+        except OSError:
+            self.save(job)
 
     def spawn(self, settings: Settings) -> None:
         context = mp.get_context("spawn")
@@ -97,6 +169,7 @@ class Runtime:
             target=worker_main, args=(self.inbox, self.outbox, threads), daemon=True
         )
         self.process.start()
+        self.worker_settings = (settings.threads, settings.mode)
 
     def stop_worker(self) -> None:
         if self.process:
@@ -113,6 +186,7 @@ class Runtime:
                 channel.cancel_join_thread()
                 channel.close()
         self.inbox = self.outbox = None
+        self.worker_settings = None
 
     def cancel(self, key: str) -> None:
         job = self.jobs[key]
@@ -124,18 +198,41 @@ class Runtime:
         job["run"] = False
         self.save(job)
 
+    def delete(self, kind: str, key: str) -> dict:
+        if self.maintenance:
+            raise ValueError("Дождитесь завершения экспорта или обслуживания перед удалением")
+        jobs = self.chats.mark_delete(kind, key)
+        for job_id in jobs:
+            if job_id in self.jobs:
+                self.cancel(job_id)
+                self.jobs.pop(job_id)
+            if job_id in self.order:
+                self.order.remove(job_id)
+        remaining = self.chats.recover_deletions()
+        return {"deleted": remaining == 0, "pending": remaining > 0}
+
     def tick(self) -> bool:
         now = time.monotonic()
+        if now - self.last_cleanup > 2:
+            self.chats.recover_deletions()
+            for job in self.jobs.values():
+                if job.get("source_temporary") and job["state"] not in {"loading", "generating", "waiting"}:
+                    self.finalize_move(job)
+            self.tickets = {key: value for key, value in self.tickets.items() if value["expires"] > now}
+            self.last_cleanup = now
         self.handoffs = {key: value for key, value in self.handoffs.items() if value["expires"] > time.time()}
         self.sessions = {key: expiry for key, expiry in self.sessions.items() if expiry > now}
         if not self.sessions:
             # A vanished browser cannot leave generation or playback owning the process forever.
             for job in list(self.jobs.values()):
-                if job["state"] in {"loading", "generating", "ready"} or job["playback"] in {
+                if job["state"] in {"loading", "generating"}:
+                    self.cancel(job["id"])
+                elif job["playback"] in {
                     "playing",
                     "paused",
                 }:
-                    self.cancel(job["id"])
+                    job["playback"] = "completed"
+                    self.save(job)
         if self.outbox:
             for _ in range(64):
                 try:
@@ -165,7 +262,8 @@ class Runtime:
                     job["duration"] = event["duration"]
                     self.metrics["rtf"] = event["seconds"] / max(event["duration"], 0.001)
                     self.active = None
-                    if job["history"]:
+                    self.finalize_move(job)
+                    if job["history"] and not job.get("chat_id"):
                         self.storage.put("history", job["id"], job)
                 elif kind == "error":
                     job["state"] = "error"
@@ -191,8 +289,13 @@ class Runtime:
                 None,
             )
             if next_job:
+                settings = Settings.model_validate(
+                    next_job.get("parameters", self.storage.settings().model_dump())
+                )
+                if self.process is not None and self.worker_settings != (settings.threads, settings.mode):
+                    self.stop_worker()
                 if self.process is None:
-                    self.spawn(self.storage.settings())
+                    self.spawn(settings)
                 self.active = next_job["id"]
                 next_job["state"] = "loading"
                 next_job["started_monotonic"] = time.monotonic()
@@ -206,6 +309,7 @@ class Runtime:
                         "reference": str(data_dir("voices") / reference["id"] / "prepared.wav")
                         if reference
                         else None,
+                        "output_dir": str(self.folder(next_job)),
                     }
                 )
         busy = bool(self.sessions or self.active or self.maintenance)
@@ -223,6 +327,10 @@ class Runtime:
         self.state = State.SHUTTING_DOWN
         self.stop_worker()
         for job in self.jobs.values():
+            if job["state"] in {"loading", "generating"}:
+                job.update(state="cancelled", playback="completed", run=False)
+                self.save(job)
+            self.finalize_move(job)
             if not job["history"]:
-                shutil.rmtree(data_dir("audio") / job["id"], ignore_errors=True)
+                shutil.rmtree(self.folder(job), ignore_errors=True)
         self.storage.close()

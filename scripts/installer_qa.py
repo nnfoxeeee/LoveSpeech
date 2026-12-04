@@ -84,6 +84,11 @@ try:
         / "Подключить расширение LocalVoice.lnk"
     )
     assert shortcut.is_file(), "The instruction must be available from the Start Menu"
+    assert (shortcut.parent / "Lovox.lnk").is_file(), "Standalone Lovox needs a Start Menu shortcut"
+    import pefile
+
+    with pefile.PE(str(destination / "app/Lovox.exe")) as executable:
+        assert executable.OPTIONAL_HEADER.Subsystem == 2, "Launcher must not open a console window"
     if args.guide_browser:
         subprocess.run(
             [

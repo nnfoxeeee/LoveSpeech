@@ -1,6 +1,7 @@
 """One frozen runtime, three executable names; multiprocessing spawn remains supported."""
 
 import multiprocessing
+import os
 import sys
 from pathlib import Path
 
@@ -13,12 +14,24 @@ def main():
         from backend.app.storage import Storage
 
         with tempfile.TemporaryDirectory() as folder:
-            storage = Storage(Path(folder) / "test.db")
-            assert len(create_app(storage=storage).routes) >= 20
-            storage.close()
+            previous = os.environ.get("LOCALVOICE_HOME")
+            os.environ["LOCALVOICE_HOME"] = folder
+            try:
+                storage = Storage(Path(folder) / "test.db")
+                assert len(create_app(storage=storage).routes) >= 20
+                storage.close()
+            finally:
+                if previous is None:
+                    os.environ.pop("LOCALVOICE_HOME", None)
+                else:
+                    os.environ["LOCALVOICE_HOME"] = previous
         return
     name = Path(sys.executable).stem
-    if "Backend" in name:
+    if name.lower() == "lovox":
+        from backend.app.launcher import main as launch
+
+        launch()
+    elif "Backend" in name:
         from backend.app.main import serve
 
         serve()

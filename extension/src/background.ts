@@ -45,28 +45,33 @@ async function speak(text:string,tabId?:number,personal=false){
   const cached=await chrome.storage.local.get(['voice','miniPlayer']);
   const voice=personal?settings.personal_voice:(cached.voice||settings.default_voice);
   if(!voice)throw Error('Сначала создайте и назначьте основной персональный голос в студии.');
-  const job=await api('/api/jobs','POST',{text,voice,start:true});
+  const job=await api('/api/v1/extension/speak','POST',{text,voice});
   await chrome.storage.local.set({voices:await api('/api/voices'),version:(await ensure()).version});
   await offscreen();
   await chrome.runtime.sendMessage({target:'offscreen',action:'enqueue',connection:await ensure(),job});
   if(tabId && cached.miniPlayer!==false){try{await chrome.scripting.executeScript({target:{tabId},files:['content.js']});}catch{/* Protected browser pages remain controllable in popup. */}}
 }
-async function studio(text=''){
-  const c=await ensure();let handoff='';if(text)handoff=(await api('/api/handoff','POST',{text,voice:'Ava',start:false})).id;
+async function studio(text='',section='chat',chatId?:string,jobId?:string,position=0,playing=false){
+  const c=await ensure();const lease=(await api('/api/sessions','POST')).id;
+  let handoff='';if(text||section!=='chat'||chatId)handoff=(await api('/api/v1/extension/transfer','POST',{text,section,chat_id:chatId,job_id:jobId,position,playing})).id;
   await chrome.tabs.create({url:c.url+'/#token='+encodeURIComponent(c.token)+(handoff?'&handoff='+handoff:'')});
   // Studio acquires its own lease. Only this bounded handover uses a temporary timer.
-  setTimeout(()=>{chrome.offscreen.hasDocument().then(active=>{if(!active)release().catch(()=>{});});},15000);
+  setTimeout(async()=>{try{await fetch(c.url+'/api/sessions/'+lease,{method:'DELETE',headers:{Authorization:'Bearer '+c.token}});}catch{}chrome.offscreen.hasDocument().then(active=>{if(!active)release().catch(()=>{});});},15000);
 }
 async function menus(){
   await chrome.contextMenus.removeAll();
-  chrome.contextMenus.create({id:'localvoice',title:'LocalVoice',contexts:['selection','page']});
-  for(const [id,title] of [['speak','Озвучить текст'],['personal','Озвучить моим голосом'],['article','Озвучить всю статью'],['queue','Добавить в очередь'],['studio','Открыть в веб-студии']])chrome.contextMenus.create({id,title,parentId:'localvoice',contexts:['selection','page']});
+  chrome.contextMenus.create({id:'localvoice',title:'Lovox',contexts:['selection','page']});
+  for(const [id,title] of [['speak','Озвучить текст'],['personal','Озвучить моим голосом'],['article','Озвучить всю статью'],['new-chat','Перенести в новый чат'],['existing-chat','Перенести в существующий чат…'],['studio','Открыть Lovox']])chrome.contextMenus.create({id,title,parentId:'localvoice',contexts:['selection','page']});
 }
 chrome.runtime.onInstalled.addListener(()=>{menus();});
 chrome.contextMenus.onClicked.addListener(async(info,tab)=>{
   try{
     const text=info.menuItemId==='article'&&tab?.id?await selected(tab.id,true):info.selectionText||'';
-    if(info.menuItemId==='studio')await studio(text);else await speak(text,tab?.id,info.menuItemId==='personal');
+    if(info.menuItemId==='studio'||info.menuItemId==='new-chat')await studio(text);
+    else if(info.menuItemId==='existing-chat'){
+      await ensure();const key=crypto.randomUUID();await chrome.storage.session.set({['transfer-'+key]:text});
+      await chrome.tabs.create({url:chrome.runtime.getURL('transfer.html')+'#'+key});
+    }else await speak(text,tab?.id,info.menuItemId==='personal');
   }catch(e){await chrome.storage.local.set({error:String(e)});await release();}
 });
 chrome.commands.onCommand.addListener(async command=>{
@@ -89,11 +94,22 @@ chrome.runtime.onMessage.addListener((message,_sender,respond)=>{
   if(message.target!=='background')return;
   (async()=>{
     if(message.action==='speak'){const [tab]=await chrome.tabs.query({active:true,currentWindow:true});await speak(message.text,tab?.id);}
-    else if(message.action==='studio')await studio(message.text||'');
+    else if(message.action==='studio')await studio(message.text||'',message.section||'chat',message.chatId);
+    else if(message.action==='chats')return api('/api/v1/chats?search='+encodeURIComponent(message.search||''));
+    else if(message.action==='save-to-chat'){
+      const state=await chrome.storage.local.get('player');const id=state.player?.jobId;if(!id)throw Error('Нет активной аудиозаписи');
+      const result=await api('/api/v1/extension/save-to-chat','POST',{job_id:id});await studio('','chat',result.chat_id,id,state.player.time||0,!!state.player.playing&&!state.player.paused);
+      if(await chrome.offscreen.hasDocument()){await chrome.runtime.sendMessage({target:'offscreen',action:'handoff'});await chrome.offscreen.closeDocument();}
+      await chrome.storage.local.set({player:{active:false}});
+      for(const tab of await chrome.tabs.query({})){if(tab.id)chrome.tabs.sendMessage(tab.id,{target:'content',action:'remove'}).catch(()=>{});}
+    }
+    else if(message.action==='picker-heartbeat'){if(connection)await api(`/api/sessions/${connection.session}/heartbeat`,'POST');}
+    else if(message.action==='release-picker'){setTimeout(()=>{chrome.offscreen.hasDocument().then(active=>{if(!active)void release();});},15000);}
     else if(message.action==='shutdown'){if(port)await native('shutdown');if(await chrome.offscreen.hasDocument())await chrome.runtime.sendMessage({target:'offscreen',action:'stop'});await release();}
     else if(message.action==='finished'){
       await chrome.storage.local.set({player:{active:false}});await release();
-      if(await chrome.offscreen.hasDocument())await chrome.offscreen.closeDocument();
+      // Let the Offscreen stop handler send its response before disposing its document.
+      setTimeout(()=>{chrome.offscreen.hasDocument().then(active=>{if(active)void chrome.offscreen.closeDocument();});},150);
       for(const tab of await chrome.tabs.query({})){if(tab.id)chrome.tabs.sendMessage(tab.id,{target:'content',action:'remove'}).catch(()=>{});}
     }
     else if(message.action==='state'){

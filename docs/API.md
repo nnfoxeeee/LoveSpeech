@@ -47,3 +47,18 @@ API доступно на `http://127.0.0.1:8765`; при занятом пор�
 Команды: get_status, start_session, start_backend, get_connection_info, open_studio, release_session, shutdown, prepare_update, install_update. get_status не запускает backend. Соединение удерживается только для активной задачи/короткой передачи студии. На EOF Host освобождает lease. Команда install_update в этой версии возвращает понятную ошибку, если онлайн-координация или доверенный ключ не настроены; локальный updater доступен отдельно.
 
 Официальная спецификация: https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+# Чаты Lovox (API v1)
+
+Все `/api/` требуют Bearer token локального запуска; текст в URL не передаётся.
+
+- `GET/POST /api/v1/chats`; `GET/PATCH/DELETE /api/v1/chats/{id}`. POST с первым `text` создаёт чат и сообщение; `generate:false` сохраняет без синтеза.
+- `GET/POST /api/v1/chats/{id}/messages`, `limit` 1–100, `offset` от новых сообщений; ответ `items,total,offset`, items в хронологическом порядке.
+- `PATCH/DELETE /api/v1/messages/{id}`, `POST .../{id}/generate` и `.../regenerate` с `{voice?:string}` создают новый вариант.
+- `GET/DELETE /api/v1/audio/{generationId}`, `GET .../waveform`, `GET .../download?format=wav|mp3|flac|ogg`.
+- `POST /api/v1/import-text` принимает multipart `file` TXT/MD/DOCX до 2 МБ и возвращает черновик до 100 000 символов.
+- `POST /api/v1/extension/transfer` выдаёт одноразовый идентификатор на 60 секунд: text/chat_id/job_id/position/playing/section. `POST .../speak` создаёт временную задачу по умолчанию, `POST .../save-to-chat` сохраняет существующую генерацию.
+- `GET /api/v1/storage/status`, `POST .../clear-cache`, `DELETE .../history`.
+- `POST /api/v1/sessions/ticket` выдаёт одноразовый WS-билет на 15 секунд; `/api/v1/sessions/ws?ticket=...` проверяет Origin и обменивается ping/pong. HTTP-аренда остаётся резервным каналом.
+- `POST /api/v1/updates/check`, `POST .../download`, `GET .../status`, `POST .../apply`. Загрузка проверяет встроенный ключ, apply разрешён в EXE-сборке после проверки архива.
+
+Удаление возвращает `deleted,pending`. При блокировке файла tombstone скрывает запись, журнал обеспечивает повтор; `pending:true` означает, что физическое удаление ещё продолжается.

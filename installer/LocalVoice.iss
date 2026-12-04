@@ -5,7 +5,7 @@ AppId={{E424937B-B180-412C-9629-23F4007D4A56}
 #else
 AppId={{B1E08EA9-55C7-41A1-B550-5879DAD179E4}
 #endif
-AppName=LocalVoice
+AppName=Lovox
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\LocalVoice
 #ifdef InstallerQA
@@ -25,11 +25,11 @@ OutputBaseFilename=LocalVoice-Setup-x64
 #endif
 Compression=lzma2
 SolidCompression=yes
-UninstallDisplayName=LocalVoice
+UninstallDisplayName=Lovox
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 [Messages]
-FinishedLabel=LocalVoice и файлы расширения установлены. После завершения откроется инструкция подключения расширения в браузере.
+FinishedLabel=Lovox установлен. Приложение работает самостоятельно; расширение можно подключить дополнительно по инструкции.
 [Files]
 Source: "..\dist\portable\app\*"; DestDir: "{app}\app"; Excludes: "native-host.json"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\dist\portable\updater\*"; DestDir: "{app}\updater"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -44,11 +44,16 @@ Source: "..\LICENSE"; DestDir: "{app}"
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"
 Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: recursesubdirs createallsubdirs ignoreversion
 [Icons]
+Name: "{group}\Lovox"; Filename: "{app}\app\Lovox.exe"
+#ifndef InstallerQA
+Name: "{autodesktop}\Lovox"; Filename: "{app}\app\Lovox.exe"
+#endif
 Name: "{group}\Подключить расширение LocalVoice"; Filename: "{app}\install-extension.html"
 [Run]
 #ifndef InstallerQA
 Filename: "{app}\app\LocalVoice.Register.exe"; Parameters: "--root ""{app}\app"""; Flags: runhidden waituntilterminated
 #endif
+Filename: "{app}\app\Lovox.exe"; Description: "Запустить Lovox"; Flags: postinstall nowait skipifsilent
 Filename: "{app}\install-extension.html"; Flags: shellexec nowait skipifsilent
 #ifndef InstallerQA
 [UninstallRun]

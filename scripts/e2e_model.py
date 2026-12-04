@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,11 +16,13 @@ import httpx
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app.audio import ffmpeg
 from backend.app.config import data_dir
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--frozen", action="store_true")
+parser.add_argument("--reference", type=Path)
 args = parser.parse_args()
 models = data_dir("models")
 spec = importlib.util.spec_from_file_location("host", root / "native-host/host.py")
@@ -37,6 +40,10 @@ def command(child, name):
 
 
 with tempfile.TemporaryDirectory(prefix="localvoice-e2e-") as temporary:
+    # Explicit optional component in the isolated QA home; never add FFmpeg to release artifacts.
+    component = Path(temporary) / "components" / "ffmpeg.exe"
+    component.parent.mkdir()
+    shutil.copyfile(ffmpeg(), component)
     env = {**os.environ, "LOCALVOICE_HOME": temporary, "LOCALVOICE_MODELS": str(models)}
     child = subprocess.Popen(
         [str(root / "dist/portable/app/LocalVoice.Host.exe")]
@@ -59,9 +66,21 @@ with tempfile.TemporaryDirectory(prefix="localvoice-e2e-") as temporary:
             trust_env=False,
             timeout=30,
         ) as client:
-            row = client.post(
-                "/api/jobs", json={"text": "Доброе утро! Это настоящая локальная речь.", "voice": "Ava"}
+            voice = "Ava"
+            if args.reference:
+                with args.reference.open("rb") as reference:
+                    profile = client.post(
+                        "/api/voices",
+                        data={"name": "QA персональный голос", "consent": "true"},
+                        files={"file": ("reference.wav", reference, "audio/wav")},
+                    )
+                assert profile.status_code == 200, profile.text
+                voice = profile.json()["id"]
+            created = client.post(
+                "/api/v1/chats", json={"text": "Доброе утро! Это настоящая локальная речь.", "voice": voice}
             ).json()
+            assert "job" in created, created
+            row = created["job"]
             started = time.monotonic()
             while time.monotonic() - started < 180:
                 client.post(f"/api/sessions/{info['session']}/heartbeat")
@@ -94,9 +113,44 @@ with tempfile.TemporaryDirectory(prefix="localvoice-e2e-") as temporary:
                 break
             time.sleep(0.1)
         assert not psutil.pid_exists(backend_pid), "Backend stayed alive after release"
+        child = subprocess.Popen(
+            [str(root / "dist/portable/app/LocalVoice.Host.exe")]
+            if args.frozen
+            else [sys.executable, str(root / "native-host/host.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        restarted = command(child, "start_session")
+        backend_pid = restarted["pid"]
+        with httpx.Client(
+            base_url=restarted["url"],
+            headers={"Authorization": "Bearer " + restarted["token"]},
+            trust_env=False,
+            timeout=30,
+        ) as client:
+            assert not client.get("/api/status").json()["model_loaded"]
+            assert client.get(f"/api/v1/audio/{row['id']}").content == audio.content
+            assert not client.get("/api/status").json()["model_loaded"]
+            assert client.delete(f"/api/v1/chats/{created['chat']['id']}").json()["deleted"]
+            assert not (Path(temporary) / "data/chats" / created["chat"]["id"]).exists()
+            if args.reference:
+                assert any(v["id"] == voice for v in client.get("/api/voices").json())
+        command(child, "release_session")
+        child.stdin.close()
+        child.wait(timeout=10)
+        for _ in range(80):
+            if not psutil.pid_exists(backend_pid):
+                break
+            time.sleep(0.1)
+        assert not psutil.pid_exists(backend_pid)
+        report.update(
+            chat_restart_replay_without_model=True, full_delete=True, personal_voice=bool(args.reference)
+        )
         report["all_processes_exited"] = True
         (root / ("docs/benchmark-e2e-frozen.json" if args.frozen else "docs/benchmark-e2e.json")).write_text(
-            json.dumps(report, indent=2)
+            json.dumps(report, indent=2), encoding="utf-8"
         )
         print(json.dumps(report, indent=2))
     finally:

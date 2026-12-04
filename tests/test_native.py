@@ -48,8 +48,10 @@ def test_strict_commands(value):
 
 
 def test_status_does_not_launch(monkeypatch, tmp_path):
+    from backend.app import launcher
+
     monkeypatch.setenv("LOCALVOICE_HOME", str(tmp_path))
-    monkeypatch.setattr(host.subprocess, "Popen", lambda *a, **k: pytest.fail("must not launch"))
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("must not launch"))
     assert host.Host().handle(NativeRequest(command="get_status"))["state"] == "STOPPED"
 
 

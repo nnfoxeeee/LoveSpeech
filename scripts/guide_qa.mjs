@@ -9,7 +9,7 @@ try {
   const page=await browser.newPage({viewport:{width:1100,height:950}});
   const errors=[];page.on('pageerror',error=>errors.push(String(error)));
   await page.goto(pathToFileURL(guide).href);
-  await page.getByRole('heading',{name:'Осталось подключить расширение'}).waitFor();
+  await page.getByRole('heading',{name:'Расширение — по желанию'}).waitFor();
   const expected=path.join(path.dirname(guide),'extension')+path.sep;
   assert.equal(await page.locator('#extension-path').inputValue(),expected);
   // Isolate clipboard side effects so QA never replaces the user's Windows clipboard.

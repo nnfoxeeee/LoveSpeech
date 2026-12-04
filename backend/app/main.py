@@ -86,6 +86,10 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
     async def invalid(request, exc):
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
+    @app.exception_handler(KeyError)
+    async def missing(request, exc):
+        return JSONResponse({"detail": str(exc.args[0])}, status_code=404)
+
     @app.exception_handler(Exception)
     async def internal_error(request, exc):
         import logging
@@ -141,9 +145,10 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
         return value
 
     def get_job(key: str) -> dict:
-        if key not in runtime.jobs:
-            raise HTTPException(404, "Задача не найдена")
-        return runtime.jobs[key]
+        try:
+            return runtime.job(key)
+        except ValueError:
+            raise HTTPException(404, "Задача не найдена") from None
 
     @app.get("/api/jobs")
     async def jobs():
@@ -167,8 +172,12 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
 
     @app.post("/api/jobs/{key}/cancel")
     async def cancel(key: str):
-        get_job(key)
-        runtime.cancel(key)
+        item = get_job(key)
+        if item["state"] in {"waiting", "loading", "generating"} and key in runtime.jobs:
+            runtime.cancel(key)
+        else:
+            item["playback"] = "completed"
+            runtime.save(item)
         return {"ok": True}
 
     @app.post("/api/jobs/{key}/playback")
@@ -201,7 +210,7 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
     async def audio(key: str, filename: str):
         if not re.fullmatch(r"[a-f0-9]{32}", key) or not re.fullmatch(r"(?:\d+|full)\.wav", filename):
             raise HTTPException(400, "Недопустимый путь")
-        path = data_dir("audio") / key / filename
+        path = runtime.folder(get_job(key)) / filename
         if not path.is_file():
             raise HTTPException(404, "Аудиофайл отсутствует")
         return FileResponse(path, media_type="audio/wav")
@@ -210,8 +219,8 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
     async def export(key: str, fmt: str, bitrate: int = 192):
         if fmt not in {"wav", "mp3", "flac", "ogg"} or bitrate not in {96, 128, 192, 256, 320}:
             raise HTTPException(400, "Недопустимый формат")
-        get_job(key)
-        source = data_dir("audio") / key / "full.wav"
+        item = get_job(key)
+        source = runtime.folder(item) / "full.wav"
         if not source.exists():
             raise HTTPException(409, "Генерация ещё не завершена")
         target = source.with_suffix("." + fmt)
@@ -463,7 +472,15 @@ def create_app(token: str | None = None, storage: Storage | None = None) -> Fast
         row = runtime.handoffs.pop(key, None)
         if not row or row["expires"] < time.time():
             raise HTTPException(404, "Передача текста истекла")
-        return {"text": row["text"]}
+        return {k: v for k, v in row.items() if k != "expires"}
+
+    from .chat_api import router
+
+    app.state.export_audio = export
+    app.include_router(router(runtime))
+    from .updates import router as updates_router
+
+    app.include_router(updates_router(runtime))
 
     static = RESOURCE / "frontend" / "dist"
     if static.is_dir():

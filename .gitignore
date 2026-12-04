@@ -10,8 +10,11 @@ build/
 *.spec
 *.pyc
 .runtime/
+generated_audio/
+connection.json
 models/
 *.pem
 *.key
+*.dpapi
 vendor/MOSS-TTS-Nano/
 !vendor/moss/

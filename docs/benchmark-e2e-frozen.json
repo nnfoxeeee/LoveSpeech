@@ -1,12 +1,15 @@
 {
-  "duration": 4.4,
-  "peak_sampled_rss_bytes": 1660665856,
+  "duration": 4.0,
+  "peak_sampled_rss_bytes": 2215481344,
   "metrics": {
-    "model_load_seconds": 5.859667800134048,
-    "first_audio_seconds": 10.890000000130385,
-    "rtf": 1.0059850227447564
+    "model_load_seconds": 11.797365400008857,
+    "first_audio_seconds": 33.92200000002049,
+    "rtf": 3.6356533499783836
   },
-  "wav_bytes": 844844,
-  "mp3_bytes": 107180,
+  "wav_bytes": 768044,
+  "mp3_bytes": 97388,
+  "chat_restart_replay_without_model": true,
+  "full_delete": true,
+  "personal_voice": true,
   "all_processes_exited": true
 }

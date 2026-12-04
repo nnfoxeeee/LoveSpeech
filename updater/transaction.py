@@ -6,7 +6,9 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import zipfile
+from functools import partial
 from pathlib import Path, PurePosixPath
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -18,15 +20,34 @@ MAX_EXPANDED = 4 * 1024**3
 COMPONENTS = {"app", "extension"}
 
 
+def retry_filesystem(operation):
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return operation()
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in {5, 32, 33, 145} or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.2)
+
+
+def remove_tree(path: Path) -> None:
+    if path.exists():
+        shutil.rmtree(path)
+
+
 def version(value: str) -> tuple[int, int, int]:
     import re
 
     if not re.fullmatch(r"\d+\.\d+\.\d+", value):
         raise ValueError("Ожидается стабильная версия MAJOR.MINOR.PATCH")
-    return tuple(map(int, value.split(".")))
+    major, minor, patch = map(int, value.split("."))
+    return major, minor, patch
 
 
-def verify_manifest(raw: bytes, signature: bytes, public_key: str, current: str) -> dict:
+def verify_manifest(
+    raw: bytes, signature: bytes, public_key: str, current: str, updater_version: str | None = None
+) -> dict:
     key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key, validate=True))
     key.verify(signature, raw)
     manifest = json.loads(raw)
@@ -34,7 +55,7 @@ def verify_manifest(raw: bytes, signature: bytes, public_key: str, current: str)
     if set(manifest) != required or manifest["architecture"] != "x64":
         raise ValueError("Несовместимый манифест")
     if version(manifest["version"]) <= version(current) or version(manifest["min_updater"]) > version(
-        current
+        updater_version or current
     ):
         raise ValueError("Неподдерживаемая версия обновления")
     if not 0 < manifest["archive_size"] <= MAX_ARCHIVE:
@@ -101,7 +122,7 @@ def recover(root: Path) -> bool:
     journal = root / "updates" / "transaction.json"
     if not journal.exists():
         return False
-    state = json.loads(journal.read_text())
+    state = json.loads(journal.read_text(encoding="utf-8"))
     if state["phase"] in {"complete", "rolled_back"}:
         return False
     backup = root / "backups" / "previous"
@@ -112,10 +133,10 @@ def recover(root: Path) -> bool:
         current = root / component
         if previous.exists():
             if current.exists():
-                shutil.rmtree(current)
-            os.replace(previous, current)
+                retry_filesystem(partial(remove_tree, current))
+            retry_filesystem(partial(os.replace, previous, current))
         elif component in state.get("new_components", []) and current.exists():
-            shutil.rmtree(current)
+            retry_filesystem(partial(remove_tree, current))
     state["phase"] = "rolled_back"
     atomic_json(journal, state)
     return True
@@ -131,7 +152,7 @@ def install(root: Path, stage: Path, manifest: dict, health_check=None) -> None:
     journal.parent.mkdir(parents=True, exist_ok=True)
     recover(root)
     if backup.exists():
-        shutil.rmtree(backup)
+        retry_filesystem(partial(remove_tree, backup))
     backup.mkdir(parents=True)
     state = {
         "phase": "prepared",
@@ -144,8 +165,12 @@ def install(root: Path, stage: Path, manifest: dict, health_check=None) -> None:
         for component in components:
             current = root / component
             if current.exists():
-                os.replace(current, backup / component)
-            os.replace(stage / component, current)
+                retry_filesystem(partial(os.replace, current, backup / component))
+            retry_filesystem(partial(os.replace, stage / component, current))
+        # This machine-specific registration is intentionally excluded from public archives.
+        registration = backup / "app" / "native-host.json"
+        if "app" in components and registration.is_file():
+            shutil.copyfile(registration, root / "app" / "native-host.json")
         state["phase"] = "health_check"
         atomic_json(journal, state)
         if health_check:

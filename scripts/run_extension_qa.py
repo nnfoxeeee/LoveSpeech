@@ -1,5 +1,6 @@
 """Temporarily register our host for an isolated QA browser, then restore prior registry values."""
 
+import os
 import subprocess
 import sys
 import winreg
@@ -30,7 +31,12 @@ try:
     subprocess.run(
         [str(ROOT / ".tools/node-v22.16.0-win-x64/node.exe"), "scripts/extension_qa.mjs"],
         check=True,
-        timeout=160,
+        timeout=240,
+        env={
+            **os.environ,
+            "LOCALVOICE_HOME": str(ROOT / ".runtime/extension-chat-qa"),
+            "LOCALVOICE_MODELS": str(Path(os.environ["LOCALAPPDATA"]) / "LocalVoice/models"),
+        },
     )
 finally:
     for path, value in old.items():

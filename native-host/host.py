@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import os
 import struct
-import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
 import psutil
 
-from backend.app.config import BRAND, ROOT, VERSION, home
-from backend.app.processes import file_lock
+from backend.app.config import BRAND, VERSION
+from backend.app.launcher import connection, ensure_backend, recover_before_launch
 from backend.app.schemas import NativeRequest
 
 MAX_MESSAGE = 1024 * 1024
@@ -52,55 +52,6 @@ def write_message(stream, value: dict) -> None:
     stream.flush()
 
 
-def connection() -> dict | None:
-    try:
-        info = json.loads((home() / "connection.json").read_text())
-        process = psutil.Process(info["pid"])
-        if abs(process.create_time() - info["created"]) > 0.01:
-            return None
-        response = httpx.get(
-            info["url"] + "/api/status",
-            headers={"Authorization": "Bearer " + info["token"]},
-            timeout=0.5,
-            trust_env=False,
-        )
-        if response.status_code == 200 and response.json()["api_version"] == 1:
-            return info
-    except (OSError, ValueError, psutil.Error, httpx.HTTPError, KeyError):
-        pass
-    return None
-
-
-def ensure_backend() -> dict:
-    with file_lock(home() / "bootstrap.lock"):
-        info = connection()
-        if info:
-            return info
-        executable = ROOT / "LocalVoice.Backend.exe"
-        command = [str(executable)] if executable.is_file() else [sys.executable, "-m", "backend.app.main"]
-        logdir = home() / "logs"
-        logdir.mkdir(exist_ok=True)
-        with (logdir / "backend.log").open("ab") as log:
-            child = subprocess.Popen(
-                command,
-                cwd=ROOT,
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=log,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        for _ in range(120):
-            info = connection()
-            if info:
-                return info
-            if child.poll() is not None:
-                raise ValueError("Не удалось запустить LocalVoice. Проверьте журнал backend.log.")
-            time.sleep(0.1)
-        child.terminate()
-        child.wait(timeout=5)
-        raise ValueError("Превышено время запуска LocalVoice")
-
-
 class Host:
     def __init__(self):
         self.info = None
@@ -126,7 +77,12 @@ class Host:
             if not self.session:
                 self.session = self.api("POST", "/api/sessions")["id"]
             else:
-                self.api("POST", f"/api/sessions/{self.session}/heartbeat")
+                try:
+                    self.api("POST", f"/api/sessions/{self.session}/heartbeat")
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 410:
+                        raise
+                    self.session = self.api("POST", "/api/sessions")["id"]
             return {**self.info, "session": self.session, "api_version": 1}
         if cmd == "release_session":
             self.release()
@@ -163,17 +119,36 @@ class Host:
 
 
 def main():
+    if recover_before_launch():
+        return
     if os.name == "nt":
         import msvcrt
 
         msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
         msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
     host = Host()
+    monitor_started = False
+
+    def monitor_backend(info: dict):
+        # A browser port must not keep the old EXE locked after an explicit shutdown/update.
+        while True:
+            try:
+                process = psutil.Process(info["pid"])
+                if abs(process.create_time() - info["created"]) > 0.01:
+                    break
+            except psutil.NoSuchProcess:
+                break
+            time.sleep(0.5)
+        os._exit(0)
+
     try:
         while value := read_message(sys.stdin.buffer):
             try:
                 request = NativeRequest.model_validate(value)
                 result = host.handle(request)
+                if host.info and not monitor_started:
+                    threading.Thread(target=monitor_backend, args=(dict(host.info),), daemon=True).start()
+                    monitor_started = True
                 write_message(sys.stdout.buffer, {"id": request.id, "ok": True, "result": result})
             except Exception as exc:
                 print(str(exc), file=sys.stderr)

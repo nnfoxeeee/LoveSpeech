@@ -1,43 +1,53 @@
 import {chromium} from '../.tools/qa/node_modules/playwright/index.mjs';
 import {mkdir,readFile,access} from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
-const root=path.resolve(import.meta.dirname,'..');const profile=path.join(root,'.runtime/extension-qa-profile');
-const extension=path.join(root,'extension/dist');const brand=JSON.parse(await readFile(path.join(root,'brand.json'),'utf8'));
-const connection=path.join(process.env.LOCALAPPDATA,'LocalVoice/connection.json');
+const root=path.resolve(import.meta.dirname,'..'),profile=path.join(root,'.runtime/extension-qa-'+Date.now());
+const extension=path.join(root,'extension/dist'),brand=JSON.parse(await readFile(path.join(root,'brand.json'),'utf8'));
+const connection=path.join(process.env.LOCALVOICE_HOME,'connection.json');
 async function exists(file){try{await access(file);return true;}catch{return false;}}
-if(await exists(connection))throw Error('An existing LocalVoice session must be closed before this isolated QA');
+if(await exists(connection))throw Error('Existing QA session must be closed first');
 await mkdir(profile,{recursive:true});
-const context=await chromium.launchPersistentContext(profile,{executablePath:chromium.executablePath(),headless:true,
-  args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
+const server=http.createServer((req,res)=>{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<html lang="ru"><body style="font:18px Segoe UI;padding:40px;background:#fafafa"><article><h1>Нейросетевые технологии</h1><p>Современные технологии искусственного интеллекта открывают новые возможности для работы с информацией.</p><p>Нейросетевой синтез речи позволяет преобразовывать обычный текст в естественный человеческий голос.</p></article></body></html>');});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const site='http://127.0.0.1:'+server.address().port;
+const context=await chromium.launchPersistentContext(profile,{executablePath:chromium.executablePath(),headless:true,args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`,'--autoplay-policy=no-user-gesture-required']});
+let info;
+async function worker(){return context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');}
+async function state(){return (await worker()).evaluate(()=>chrome.storage.local.get(['error','player']));}
+async function until(test,timeout=120000){const end=Date.now()+timeout;while(Date.now()<end){const data=await state();if(data.error)throw Error(data.error);if(data.player?.error)throw Error(data.player.error);if(await test(data.player))return data.player;await new Promise(r=>setTimeout(r,200));}throw Error('Timed out waiting for extension state');}
+async function api(url,method='GET',body){info=JSON.parse(await readFile(connection,'utf8'));const response=await fetch(info.url+url,{method,headers:{Authorization:'Bearer '+info.token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});if(!response.ok)throw Error(await response.text());return response.json();}
 try{
-  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
-  await worker.evaluate(()=>chrome.storage.local.remove('error'));
-  if(!worker.url().includes(brand.extension_id))throw Error('Extension ID mismatch: '+worker.url());
-  const popup=await context.newPage();await popup.goto(`chrome-extension://${brand.extension_id}/popup.html`);
-  await popup.locator('#status').waitFor();await new Promise(r=>setTimeout(r,1500));
-  if(await exists(connection))throw Error('Opening popup started backend');
-  await popup.locator('#text').fill('Доброе утро! Это проверка озвучивания из браузера.');
-  await popup.locator('#speak').click();
-  for(let i=0;i<80;i++){
-    const data=await worker.evaluate(()=>chrome.storage.local.get(['error','player']));
-    if(data.error)throw Error(data.error);
-    if(data.player?.active)break;
-    await new Promise(r=>setTimeout(r,250));
-  }
-  const info=JSON.parse(await readFile(connection,'utf8'));
-  await popup.close();
-  let observedProgress=false;
-  for(let i=0;i<400;i++){
-    const data=await worker.evaluate(()=>chrome.storage.local.get(['player','error']));
-    if(data.error)throw Error(data.error);
-    if(data.player?.error)throw Error(data.player.error);
-    if(data.player?.progress>0)observedProgress=true;
-    if(observedProgress && !data.player?.active)break;
-    await new Promise(r=>setTimeout(r,250));
-  }
-  if(!observedProgress)throw Error('No real generated audio was observed');
-  if(await worker.evaluate(()=>chrome.offscreen.hasDocument()))throw Error('Offscreen document did not close');
-  for(let i=0;i<60 && await exists(connection);i++)await new Promise(r=>setTimeout(r,100));
-  if(await exists(connection))throw Error('Backend did not stop after playback');
-  console.log(JSON.stringify({browser:'Chrome for Testing',version:context.browser()?.version(),native_host:true,popup_does_not_start_backend:true,real_synthesis:true,playback_after_popup_closed:true,offscreen_closed:true,backend_stopped:true,pid:info.pid}));
-}finally{await context.close();}
+  await (await worker()).evaluate(()=>chrome.storage.local.remove('error'));
+  let website=await context.newPage();await website.goto(site);await website.setViewportSize({width:1100,height:800});
+  const popup=await context.newPage();await popup.goto(`chrome-extension://${brand.extension_id}/popup.html`);await popup.locator('#status').waitFor();await popup.waitForTimeout(500);
+  if(await exists(connection))throw Error('Popup started backend');
+  await popup.locator('summary').click();await popup.locator('#text').fill('Современные технологии помогают услышать текст. Это настоящая локальная нейросетевая речь.');await popup.locator('#speak').click();
+  const running=await until(p=>p?.active&&p.progress>0);const originalId=running.jobId;
+  await (await worker()).evaluate(async site=>{const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url?.startsWith(site));await chrome.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});},site);
+  await website.bringToFront();let host=website.locator('#localvoice-player');await host.waitFor();
+  await mkdir(path.join(root,'docs/screenshots'),{recursive:true});await website.screenshot({path:path.join(root,'docs/screenshots/extension-player.png')});
+  let box=await host.boundingBox();await website.mouse.click(box.x+box.width-44,box.y+24);const smaller=await host.boundingBox();if(smaller.height>=box.height)throw Error('Collapse did not collapse');
+  if(!(await state()).player.active)throw Error('Collapse stopped playback');await website.mouse.click(smaller.x+smaller.width-44,smaller.y+24);
+  box=await host.boundingBox();await website.mouse.move(box.x+80,box.y+24);await website.mouse.down();await website.mouse.move(150,160);await website.mouse.up();
+  if(!(await (await worker()).evaluate(()=>chrome.storage.local.get('playerPosition'))).playerPosition)throw Error('Drag position not remembered');
+  const cdp=await context.newCDPSession(website);await cdp.send('ServiceWorker.enable');await cdp.send('ServiceWorker.stopAllWorkers');await cdp.detach();
+  await website.close();
+  const ready=await until(async p=>p?.active&&['ready','completed'].includes((await api('/api/jobs/'+originalId)).state));
+  const before=await api('/api/jobs/'+originalId);if(!(before.duration>.1))throw Error('No real speech');
+  await popup.bringToFront();await popup.locator('#save').click();
+  let studio;for(let i=0;i<100;i++){studio=context.pages().find(p=>p.url().startsWith(info.url));if(studio)break;await popup.waitForTimeout(100);}if(!studio)throw Error('Chat did not open');
+  await studio.getByRole('button',{name:'Воспроизвести',exact:true}).or(studio.getByRole('button',{name:'Пауза',exact:true})).waitFor({timeout:30000});
+  const chats=await api('/api/v1/chats'),messages=await api(`/api/v1/chats/${chats[0].id}/messages`);
+  if(messages.items[0].generations.length!==1||messages.items[0].generations[0].id!==originalId)throw Error('Handover regenerated audio');
+  if(studio.url().includes('Современные'))throw Error('Text leaked into URL');
+  if(await (await worker()).evaluate(()=>chrome.offscreen.hasDocument()))throw Error('Offscreen survived handover');
+  await studio.close();await popup.close();
+  for(let i=0;i<250&&await exists(connection);i++)await new Promise(r=>setTimeout(r,100));if(await exists(connection))throw Error('Backend remains after handover tabs close');
+  website=await context.newPage();await website.goto(site);await website.setViewportSize({width:1100,height:800});host=website.locator('#localvoice-player');
+  const popup2=await context.newPage();await popup2.goto(`chrome-extension://${brand.extension_id}/popup.html`);await popup2.locator('summary').click();await popup2.locator('#text').fill('Это проверка закрытия плеера во время генерации. '.repeat(6));await popup2.locator('#speak').click();await until(p=>p?.active);await popup2.close();
+  await (await worker()).evaluate(async site=>{const tabs=await chrome.tabs.query({});const tab=tabs.find(t=>t.url?.startsWith(site));await chrome.scripting.executeScript({target:{tabId:tab.id},files:['content.js']});},site);
+  await host.waitFor();box=await host.boundingBox();await website.mouse.click(box.x+box.width-22,box.y+24);
+  await until(p=>!p?.active,15000);
+  for(let i=0;i<100&&await exists(connection);i++)await new Promise(r=>setTimeout(r,100));if(await exists(connection))throw Error('Close did not stop backend');
+  console.log(JSON.stringify({frozen:true,popup_no_autostart:true,real_cpu_audio:true,floating_player:true,collapse_keeps_audio:true,position_saved:true,source_tab_closed:true,service_worker_restarted:true,handover_same_generation:true,offscreen_closed:true,close_stops:true,backend_stopped:true}));
+}finally{await context.close();await new Promise(r=>server.close(r));if(await exists(connection)){info=JSON.parse(await readFile(connection,'utf8'));await fetch(info.url+'/api/shutdown',{method:'POST',headers:{Authorization:'Bearer '+info.token}}).catch(()=>{});}}
