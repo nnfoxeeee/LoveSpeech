@@ -1,0 +1,10 @@
+{
+  "name": "LocalVoice",
+  "accent": "#FF781F",
+  "github_owner": "nnfoxeeee",
+  "github_repo": "LoveSpeech",
+  "update_public_key": "",
+  "native_host": "com.localvoice.host",
+  "api_version": 1,
+  "extension_id": "pnmanchphecgjnnlkhkijbgcjfjffcnk"
+}

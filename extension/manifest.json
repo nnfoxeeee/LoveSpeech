@@ -1,0 +1,60 @@
+{
+  "manifest_version": 3,
+  "name": "LocalVoice",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "description": "Р›РѕРєР°Р»СЊРЅРѕРµ РЅРµР№СЂРѕСЃРµС‚РµРІРѕРµ РѕР·РІСѓС‡РёРІР°РЅРёРµ С‚РµРєСЃС‚Р°. Р—Р°РїСѓСЃРєР°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїРѕ РІР°С€РµРјСѓ Р·Р°РїСЂРѕСЃСѓ.",
+  "permissions": [
+    "nativeMessaging",
+    "contextMenus",
+    "storage",
+    "offscreen",
+    "scripting",
+    "activeTab",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://api.github.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "LocalVoice"
+  },
+  "commands": {
+    "speak": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "РћР·РІСѓС‡РёС‚СЊ РІС‹РґРµР»РµРЅРЅС‹Р№ С‚РµРєСЃС‚"
+    },
+    "pause": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "РџР°СѓР·Р° РёР»Рё РїСЂРѕРґРѕР»Р¶РµРЅРёРµ"
+    },
+    "stop": {
+      "suggested_key": {
+        "default": "Alt+Shift+X"
+      },
+      "description": "РћСЃС‚Р°РЅРѕРІРёС‚СЊ РѕР·РІСѓС‡РёРІР°РЅРёРµ"
+    },
+    "next": {
+      "description": "РЎР»РµРґСѓСЋС‰РµРµ РїСЂРµРґР»РѕР¶РµРЅРёРµ"
+    },
+    "previous": {
+      "description": "РџСЂРµРґС‹РґСѓС‰РµРµ РїСЂРµРґР»РѕР¶РµРЅРёРµ"
+    },
+    "studio": {
+      "description": "РћС‚РєСЂС‹С‚СЊ РІРµР±-СЃС‚СѓРґРёСЋ"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:* https://api.github.com; media-src blob: http://127.0.0.1:*"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoAYmc4BR/n5eJZXj1HoOCJ+TizXiw/LIoFr3KNjbO0OmZGjB8QNIbl5rxo6FXPaiqH9tju/2ihrrqhkvjSgznJmbktQmnrWy6zunm4HsH94Na2uzwHcHMxAPde3aQ9VifGorIkZU8F3UgGv67IlLScBjo9jHR4nplB0sJPTipl0IfVSdyBsI4mjGf4V7W70zlgc+3GjSd4R3XDLJlSAFQImho+HHCE7hTlsrVlo3nkFFxZIb2UJ8SkWeJ3X8W27jm7bYqD6VIXgJ6gZn0AbMDHMuh9+Vb51KR0dKmkL/CmAFIi55rFpddFLAAbn1u+gp3jWQtEafYKy+5N3t3se1FwIDAQAB"
+}

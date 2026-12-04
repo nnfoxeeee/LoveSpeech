@@ -1,0 +1,109 @@
+"""Real host -> singleton backend -> worker -> WAV/MP3 -> all processes exit."""
+
+import argparse
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+import psutil
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.app.config import data_dir
+
+root = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument("--frozen", action="store_true")
+args = parser.parse_args()
+models = data_dir("models")
+spec = importlib.util.spec_from_file_location("host", root / "native-host/host.py")
+host = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(host)
+
+
+def command(child, name):
+    raw = json.dumps({"id": name, "command": name, "version": 1}).encode()
+    child.stdin.write(struct.pack("<I", len(raw)) + raw)
+    child.stdin.flush()
+    response = host.read_message(child.stdout)
+    assert response["ok"], response
+    return response["result"]
+
+
+with tempfile.TemporaryDirectory(prefix="localvoice-e2e-") as temporary:
+    env = {**os.environ, "LOCALVOICE_HOME": temporary, "LOCALVOICE_MODELS": str(models)}
+    child = subprocess.Popen(
+        [str(root / "dist/portable/app/LocalVoice.Host.exe")]
+        if args.frozen
+        else [sys.executable, str(root / "native-host/host.py")],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+    )
+    backend_pid = None
+    try:
+        info = command(child, "start_session")
+        backend_pid = info["pid"]
+        assert command(child, "get_connection_info")["pid"] == backend_pid
+        peak_rss = 0
+        with httpx.Client(
+            base_url=info["url"],
+            headers={"Authorization": "Bearer " + info["token"]},
+            trust_env=False,
+            timeout=30,
+        ) as client:
+            row = client.post(
+                "/api/jobs", json={"text": "Доброе утро! Это настоящая локальная речь.", "voice": "Ava"}
+            ).json()
+            started = time.monotonic()
+            while time.monotonic() - started < 180:
+                client.post(f"/api/sessions/{info['session']}/heartbeat")
+                row = client.get("/api/jobs/" + row["id"]).json()
+                processes = [psutil.Process(backend_pid)] + psutil.Process(backend_pid).children(
+                    recursive=True
+                )
+                peak_rss = max(peak_rss, sum(p.memory_info().rss for p in processes))
+                if row["state"] in {"ready", "error"}:
+                    break
+                time.sleep(0.5)
+            assert row["state"] == "ready", row
+            audio = client.get(f"/api/audio/{row['id']}/full.wav")
+            assert audio.content[:4] == b"RIFF" and len(audio.content) > 10000
+            mp3 = client.get(f"/api/export/{row['id']}/mp3")
+            assert mp3.status_code == 200 and len(mp3.content) > 1000
+            metrics = client.get("/api/diagnostics").json()["metrics"]
+            report = {
+                "duration": row["duration"],
+                "peak_sampled_rss_bytes": peak_rss,
+                "metrics": metrics,
+                "wav_bytes": len(audio.content),
+                "mp3_bytes": len(mp3.content),
+            }
+        command(child, "release_session")
+        child.stdin.close()
+        child.wait(timeout=10)
+        for _ in range(80):
+            if not psutil.pid_exists(backend_pid):
+                break
+            time.sleep(0.1)
+        assert not psutil.pid_exists(backend_pid), "Backend stayed alive after release"
+        report["all_processes_exited"] = True
+        (root / ("docs/benchmark-e2e-frozen.json" if args.frozen else "docs/benchmark-e2e.json")).write_text(
+            json.dumps(report, indent=2)
+        )
+        print(json.dumps(report, indent=2))
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)
+        if backend_pid and psutil.pid_exists(backend_pid):
+            for descendant in psutil.Process(backend_pid).children(recursive=True):
+                descendant.kill()
+            psutil.Process(backend_pid).kill()

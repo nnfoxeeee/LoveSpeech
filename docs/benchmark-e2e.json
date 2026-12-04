@@ -1,0 +1,12 @@
+{
+  "duration": 4.4,
+  "peak_sampled_rss_bytes": 1646678016,
+  "metrics": {
+    "model_load_seconds": 5.263339100172743,
+    "first_audio_seconds": 11.952999999979511,
+    "rtf": 1.1992362500380047
+  },
+  "wav_bytes": 844844,
+  "mp3_bytes": 107180,
+  "all_processes_exited": true
+}

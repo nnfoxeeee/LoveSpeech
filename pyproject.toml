@@ -1,0 +1,24 @@
+[project]
+name = "localvoice"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["fastapi", "uvicorn", "numpy", "onnxruntime", "sentencepiece", "soundfile", "psutil", "python-multipart", "cryptography", "num2words", "httpx", "imageio-ffmpeg"]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff", "mypy", "pyinstaller"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests", "tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+exclude = ["vendor", ".tools"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+ignore = ["B008"]
+
+[tool.mypy]
+ignore_missing_imports = true
+exclude = ["vendor", ".tools"]
