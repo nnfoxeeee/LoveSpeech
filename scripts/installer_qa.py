@@ -1,20 +1,28 @@
 """Install and uninstall in an isolated workspace; preserve prior native-host registrations."""
 
+import argparse
 import json
+import os
 import subprocess
 import sys
+import uuid
 import winreg
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from backend.app.config import BRAND, ROOT
 
-destination = ROOT / ".runtime/installer-qa"
-if destination.exists():
-    raise SystemExit("Use a fresh installer-qa destination; existing data is not removed automatically")
-uninstall_key = (
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B1E08EA9-55C7-41A1-B550-5879DAD179E4}_is1"
+parser = argparse.ArgumentParser()
+parser.add_argument("--guide-browser", action="store_true")
+parser.add_argument(
+    "--isolated", action="store_true", help="Use QA AppId and leave native-host registrations untouched"
 )
+args = parser.parse_args()
+destination = ROOT / (".runtime/installer-qa Тест " + uuid.uuid4().hex[:8])
+app_id = (
+    "{E424937B-B180-412C-9629-23F4007D4A56}" if args.isolated else "{B1E08EA9-55C7-41A1-B550-5879DAD179E4}"
+)
+uninstall_key = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{app_id}_is1"
 try:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, uninstall_key):
         raise SystemExit("A LocalVoice installation already exists; skip isolated install QA")
@@ -28,7 +36,7 @@ browsers = [
     "Yandex\\YandexBrowser",
 ]
 previous = {}
-for browser in browsers:
+for browser in [] if args.isolated else browsers:
     path = f"Software\\{browser}\\NativeMessagingHosts\\{BRAND['native_host']}"
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
@@ -38,7 +46,10 @@ for browser in browsers:
 try:
     result = subprocess.run(
         [
-            str(ROOT / "dist/LocalVoice-Setup-x64.exe"),
+            str(
+                ROOT
+                / ("dist/LocalVoice-Setup-QA-x64.exe" if args.isolated else "dist/LocalVoice-Setup-x64.exe")
+            ),
             "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
             "/NORESTART",
@@ -48,9 +59,41 @@ try:
         timeout=120,
     )
     assert result.returncode == 0
-    manifest = json.loads((destination / "app/native-host.json").read_text(encoding="utf-8"))
-    assert Path(manifest["path"]).is_file()
-    assert manifest["allowed_origins"] == [f"chrome-extension://{BRAND['extension_id']}/"]
+    if not args.isolated:
+        manifest = json.loads((destination / "app/native-host.json").read_text(encoding="utf-8"))
+        assert Path(manifest["path"]).is_file()
+        assert manifest["allowed_origins"] == [f"chrome-extension://{BRAND['extension_id']}/"]
+    else:
+        assert not (destination / "app/native-host.json").exists()
+    extension = destination / "extension"
+    extension_manifest = json.loads((extension / "manifest.json").read_text(encoding="utf-8"))
+    assert extension_manifest["version"] == (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    for name in ["background.js", "popup.html", "popup.js", "offscreen.html", "offscreen.js", "content.js"]:
+        assert (extension / name).is_file(), name
+    import zipfile
+
+    with zipfile.ZipFile(destination / "LocalVoice-Extension.zip") as archive:
+        assert json.loads(archive.read("manifest.json"))["version"] == extension_manifest["version"]
+    for name in ["install-extension.html", "install-extension.css", "install-extension.js"]:
+        assert (destination / name).is_file(), name
+    group = "LocalVoice Installer QA" if args.isolated else "LocalVoice"
+    shortcut = (
+        Path(os.environ["APPDATA"])
+        / "Microsoft/Windows/Start Menu/Programs"
+        / group
+        / "Подключить расширение LocalVoice.lnk"
+    )
+    assert shortcut.is_file(), "The instruction must be available from the Start Menu"
+    if args.guide_browser:
+        subprocess.run(
+            [
+                str(ROOT / ".tools/node-v22.16.0-win-x64/node.exe"),
+                "scripts/guide_qa.mjs",
+                str(destination / "install-extension.html"),
+            ],
+            check=True,
+            timeout=60,
+        )
     subprocess.run([str(destination / "app/LocalVoice.Backend.exe"), "--self-test"], check=True, timeout=30)
     for folder in ["models", "data", "voices"]:
         (destination / folder).mkdir()
@@ -62,7 +105,10 @@ try:
     )
     for folder in ["models", "data", "voices"]:
         assert (destination / folder / "keep.txt").read_text() == "user data must survive"
-    print("Installer registration, EXE self-test, uninstall and user-data preservation passed")
+    checks = "bundled extension/archive/guide, EXE self-test, uninstall and user-data preservation"
+    if not args.isolated:
+        checks += ", native-host registration"
+    print("Installer checks passed: " + checks)
 finally:
     for path, value in previous.items():
         if value is None:

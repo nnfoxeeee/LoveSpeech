@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "LocalVoice",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minimum_chrome_version": "116",
-  "description": "Р›РѕРєР°Р»СЊРЅРѕРµ РЅРµР№СЂРѕСЃРµС‚РµРІРѕРµ РѕР·РІСѓС‡РёРІР°РЅРёРµ С‚РµРєСЃС‚Р°. Р—Р°РїСѓСЃРєР°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїРѕ РІР°С€РµРјСѓ Р·Р°РїСЂРѕСЃСѓ.",
+  "description": "Локальное нейросетевое озвучивание текста. Запускается только по вашему запросу.",
   "permissions": [
     "nativeMessaging",
     "contextMenus",
@@ -29,28 +29,28 @@
       "suggested_key": {
         "default": "Alt+Shift+S"
       },
-      "description": "РћР·РІСѓС‡РёС‚СЊ РІС‹РґРµР»РµРЅРЅС‹Р№ С‚РµРєСЃС‚"
+      "description": "Озвучить выделенный текст"
     },
     "pause": {
       "suggested_key": {
         "default": "Alt+Shift+P"
       },
-      "description": "РџР°СѓР·Р° РёР»Рё РїСЂРѕРґРѕР»Р¶РµРЅРёРµ"
+      "description": "Пауза или продолжение"
     },
     "stop": {
       "suggested_key": {
         "default": "Alt+Shift+X"
       },
-      "description": "РћСЃС‚Р°РЅРѕРІРёС‚СЊ РѕР·РІСѓС‡РёРІР°РЅРёРµ"
+      "description": "Остановить озвучивание"
     },
     "next": {
-      "description": "РЎР»РµРґСѓСЋС‰РµРµ РїСЂРµРґР»РѕР¶РµРЅРёРµ"
+      "description": "Следующее предложение"
     },
     "previous": {
-      "description": "РџСЂРµРґС‹РґСѓС‰РµРµ РїСЂРµРґР»РѕР¶РµРЅРёРµ"
+      "description": "Предыдущее предложение"
     },
     "studio": {
-      "description": "РћС‚РєСЂС‹С‚СЊ РІРµР±-СЃС‚СѓРґРёСЋ"
+      "description": "Открыть веб-студию"
     }
   },
   "content_security_policy": {

@@ -31,6 +31,9 @@ if (Test-Path -LiteralPath 'dist/portable/app/LocalVoice.Updater.exe') { Remove-
 New-Item -ItemType Directory -Force dist/portable/updater | Out-Null
 Copy-Item 'dist/LocalVoice.Updater/*' dist/portable/updater -Recurse -Force
 Copy-Item 'extension/dist/*' dist/portable/extension -Recurse -Force
+Compress-Archive -Path 'extension/dist/*' -DestinationPath 'dist/LocalVoice-Extension.zip' -Force
+Copy-Item 'dist/LocalVoice-Extension.zip' dist/portable -Force
+Copy-Item 'installer/guide/*' dist/portable -Force
 Invoke-Checked { & $TaskPython scripts/smoke_frozen.py }
 Copy-Item README.md,README_EN.md,DEVELOPMENT_STATUS.md,CHANGELOG.md,SECURITY.md,THIRD_PARTY_NOTICES.md,LICENSE dist/portable -Force
 Copy-Item docs dist/portable/docs -Recurse -Force
